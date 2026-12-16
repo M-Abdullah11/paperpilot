@@ -103,7 +103,9 @@ answer using only those passages, citing a number after every sentence, or to ab
 **Agent.** The same LLM works in a loop of JSON actions (search, read_page, answer) with a budget of
 8 steps. Evidence from all steps is numbered globally, so a citation always resolves to one
 (paper, page). A JSON action protocol (instead of provider-specific function calling) keeps the
-model swappable through `config.yaml`.
+model swappable through `config.yaml`. The agent also has a context budget (5,500 prompt tokens by
+default, set by the free API tier's per-request limit): when the next call would exceed it, the agent
+stops exploring and answers in one compact call from all the evidence it has collected.
 
 **Self-check.** When the agent answers, a verifier call receives each sentence with the passages it
 cites and labels it supported or not. Sentences without a citation fail without an LLM call.
@@ -344,6 +346,7 @@ all runs you compare.
 |---|---|
 | `Set GROQ_API_KEY in your environment or in a .env file` | `.env` is missing or is not in the `paperpilot` folder, or the line has a typo. See Step 1. |
 | `401` / `invalid api key` | The key was copied incompletely. Create a new one at console.groq.com. |
+| `Request too large for your API tier` (HTTP 413) | The prompt plus `llm.max_tokens` is above your tier's tokens-per-minute limit. Lower `agent.context_budget_tokens` (e.g. to 4500) in `config.yaml`. |
 | `429` / `rate limit` | The free tier allows a limited number of requests per minute and per day. The script waits and retries; if the daily limit is used up, run it again the next day and it continues. |
 | `model ... does not exist` / `decommissioned` | Run `python scripts/ask.py --list-models` and set a listed model in `config.yaml`. |
 | `Index and chunks.jsonl are out of sync` | You re-ran `ingest.py`. Run `build_index.py` again. |

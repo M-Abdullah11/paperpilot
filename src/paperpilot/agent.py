@@ -19,7 +19,7 @@ import json
 import time
 
 from .index import Retriever
-from .llm import LLM, Usage, parse_json_loose
+from .llm import LLM, LLMError, Usage, estimate_tokens, parse_json_loose
 from .rag import ANSWER_RULES, NOT_FOUND, Answer, Evidence, _diff, parse_citations, split_sentences
 
 AGENT_SYSTEM = f"""You are PaperPilot, a careful research assistant that answers questions about a fixed
@@ -58,6 +58,11 @@ class PaperAgent:
         self.max_steps = cfg["agent"]["max_steps"]
         self.max_revisions = cfg["agent"]["max_revisions"] if verify else 0
         self.page_chars = cfg["agent"]["read_page_chars"]
+        self.search_k = cfg["agent"].get("search_k", self.top_k)
+        # Prompt-size budget per call. Free API tiers reject requests whose prompt + max_tokens
+        # exceed a tokens-per-minute cap, so when the conversation would pass this budget the
+        # agent stops exploring and answers from the evidence it has.
+        self.budget = cfg["agent"].get("context_budget_tokens", 6000)
         self.verify = verify
         papers = "\n".join(f"- {name} (arXiv:{pid}): {title}" for pid, (name, title) in sorted(self.r.papers.items()))
         self.system_prompt = AGENT_SYSTEM.replace("{paper_list}", papers)
@@ -72,11 +77,11 @@ class PaperAgent:
         seen[key] = e
         return e, True
 
-    def _search(self, query: str, paper: str | None, evidence, seen) -> str:
+    def _search(self, query: str, paper: str | None, evidence, seen, k: int | None = None) -> str:
         pid = self.r.resolve_paper(paper) if paper else None
         if paper and not pid:
             return f"Unknown paper '{paper}'. Use a name or arXiv id from the list."
-        hits = self.r.search(query, k=self.top_k, paper_id=pid)
+        hits = self.r.search(query, k=k or self.search_k, paper_id=pid)
         lines = []
         for h in hits:
             e, new = self._add(evidence, seen, h.chunk.paper_id, h.chunk.paper_name, h.chunk.page, h.chunk.text, "chunk")
@@ -114,8 +119,10 @@ class PaperAgent:
             records.append(rec)
         if to_check:
             blocks = []
+            n_cites = sum(len(r["cites"]) for r in to_check)
+            per_passage = max(400, min(2500, self.budget * 4 // max(n_cites, 1)))
             for rec in to_check:
-                passages = "\n".join(by_n[n].render(max_chars=2500) for n in rec["cites"])
+                passages = "\n".join(by_n[n].render(max_chars=per_passage) for n in rec["cites"])
                 blocks.append(f"Sentence {rec['i']}: {rec['sentence']}\nCited passages:\n{passages}")
             out = self.llm.chat_json(
                 [{"role": "system", "content": VERIFY_SYSTEM}, {"role": "user", "content": "\n\n---\n\n".join(blocks)}]
@@ -128,6 +135,25 @@ class PaperAgent:
         return records
 
     # ---- main loop ------------------------------------------------------------
+    def _force_answer(self, question: str, evidence: list[Evidence]) -> str:
+        """Answer from the collected evidence in one compact call (no conversation history)."""
+        if not evidence:
+            return NOT_FOUND
+        per_item = max(300, min(2500, (self.budget - 600) * 4 // len(evidence)))
+        passages = "\n\n".join(e.render(max_chars=per_item) for e in evidence)
+        return self.llm.chat(
+            [
+                {"role": "system", "content": "You answer questions about scientific papers.\n" + ANSWER_RULES},
+                {"role": "user", "content": f"Passages:\n\n{passages}\n\nQuestion: {question}\nAnswer:"},
+            ]
+        ).strip() or NOT_FOUND
+
+    def _final_check(self, text: str, evidence: list[Evidence], trace: list[dict]) -> str:
+        checks = self.check(text, evidence)
+        kept = [c["sentence"] for c in checks if c["supported"]]
+        trace.append({"step": "final_check", "verification": checks})
+        return " ".join(kept) if kept else NOT_FOUND
+
     def answer(self, question: str) -> Answer:
         t0 = time.time()
         before = Usage(**vars(self.llm.usage))
@@ -135,74 +161,76 @@ class PaperAgent:
         seen: dict = {}
         trace: list[dict] = []
 
-        first = self._search(question, None, evidence, seen)
+        first = self._search(question, None, evidence, seen, k=self.top_k)
         trace.append({"step": "search", "query": question, "found": [e.n for e in evidence]})
         messages = [
             {"role": "system", "content": self.system_prompt},
             {"role": "user", "content": f"Question: {question}\n\n{first}\n\nWhat is your next action?"},
         ]
 
-        final_text, revisions, steps = None, 0, 0
-        while steps < self.max_steps:
-            steps += 1
-            try:
-                act = parse_json_loose(self.llm.chat(messages, json_mode=True))
-            except Exception as e:  # bad JSON: tell the model and continue
-                messages.append({"role": "user", "content": f"Invalid reply ({e}). Reply with one JSON object."})
-                continue
-            messages.append({"role": "assistant", "content": json.dumps(act)})
-            action, args = act.get("action"), act.get("args", {}) or {}
-            step = {"step": action, "thought": act.get("thought", ""), **{k: v for k, v in args.items() if k != "text"}}
+        final_text, revisions, steps, stop_reason = None, 0, 0, "step budget used up"
+        try:
+            while steps < self.max_steps:
+                if estimate_tokens(messages) > self.budget:
+                    stop_reason = "context budget reached"
+                    break
+                steps += 1
+                raw = self.llm.chat(messages, json_mode=True)
+                try:
+                    act = parse_json_loose(raw)
+                except ValueError as e:  # bad JSON: tell the model and continue
+                    trace.append({"step": "invalid_reply", "error": str(e)[:200]})
+                    messages.append({"role": "user", "content": "Invalid reply. Reply with ONE JSON object."})
+                    continue
+                messages.append({"role": "assistant", "content": json.dumps(act)})
+                action, args = act.get("action"), act.get("args", {}) or {}
+                step = {"step": action, "thought": act.get("thought", ""), **{k: v for k, v in args.items() if k != "text"}}
 
-            if action == "search":
-                n0 = len(evidence)
-                obs = self._search(str(args.get("query", question)), args.get("paper"), evidence, seen)
-                step["found"] = [e.n for e in evidence[n0:]]
-            elif action == "read_page":
-                n0 = len(evidence)
-                obs = self._read_page(args.get("paper", ""), args.get("page"), evidence, seen)
-                step["found"] = [e.n for e in evidence[n0:]]
-            elif action == "answer":
-                text = str(args.get("text", "")).strip()
-                step["draft"] = text
-                if not self.verify:
-                    final_text = text
-                    trace.append(step)
-                    break
-                checks = self.check(text, evidence)
-                bad = [c for c in checks if not c["supported"]]
-                step["verification"] = checks
-                if not bad:
-                    final_text = text
-                    trace.append(step)
-                    break
-                if revisions >= self.max_revisions:
-                    kept = [c["sentence"] for c in checks if c["supported"]]
-                    final_text = " ".join(kept) if kept else NOT_FOUND
-                    step["pruned"] = [c["sentence"] for c in bad]
-                    trace.append(step)
-                    break
-                revisions += 1
-                obs = "Self-check failed for these sentences:\n" + "\n".join(
-                    f"- \"{c['sentence']}\" ({c['reason']})" for c in bad
-                ) + "\nFind evidence that supports them (search / read_page), or remove them. Then answer again."
-            else:
-                obs = "Unknown action. Use search, read_page or answer."
-            trace.append(step)
-            messages.append({"role": "user", "content": obs + "\n\nWhat is your next action?"})
+                if action == "search":
+                    n0 = len(evidence)
+                    obs = self._search(str(args.get("query", question)), args.get("paper"), evidence, seen)
+                    step["found"] = [e.n for e in evidence[n0:]]
+                elif action == "read_page":
+                    n0 = len(evidence)
+                    obs = self._read_page(args.get("paper", ""), args.get("page"), evidence, seen)
+                    step["found"] = [e.n for e in evidence[n0:]]
+                elif action == "answer":
+                    text = str(args.get("text", "")).strip()
+                    step["draft"] = text
+                    if not self.verify:
+                        final_text = text
+                        trace.append(step)
+                        break
+                    checks = self.check(text, evidence)
+                    bad = [c for c in checks if not c["supported"]]
+                    step["verification"] = checks
+                    if not bad:
+                        final_text = text
+                        trace.append(step)
+                        break
+                    if revisions >= self.max_revisions:
+                        kept = [c["sentence"] for c in checks if c["supported"]]
+                        final_text = " ".join(kept) if kept else NOT_FOUND
+                        step["pruned"] = [c["sentence"] for c in bad]
+                        trace.append(step)
+                        break
+                    revisions += 1
+                    obs = "Self-check failed for these sentences:\n" + "\n".join(
+                        f"- \"{c['sentence']}\" ({c['reason']})" for c in bad
+                    ) + "\nFind evidence that supports them (search / read_page), or remove them. Then answer again."
+                else:
+                    obs = "Unknown action. Use search, read_page or answer."
+                trace.append(step)
+                messages.append({"role": "user", "content": obs + "\n\nWhat is your next action?"})
 
-        if final_text is None:  # budget exhausted: force an answer from what we have
-            messages.append({"role": "user", "content": "Step budget used up. Reply now with the answer action."})
-            try:
-                act = parse_json_loose(self.llm.chat(messages, json_mode=True))
-                final_text = str((act.get("args") or {}).get("text", "")).strip() or NOT_FOUND
-            except Exception:
-                final_text = NOT_FOUND
-            if self.verify:
-                checks = self.check(final_text, evidence)
-                kept = [c["sentence"] for c in checks if c["supported"]]
-                final_text = " ".join(kept) if kept else NOT_FOUND
-            trace.append({"step": "forced_answer", "draft": final_text})
+            if final_text is None:  # budget exhausted: answer from what we have in one compact call
+                final_text = self._force_answer(question, evidence)
+                trace.append({"step": "forced_answer", "reason": stop_reason, "draft": final_text})
+                if self.verify:
+                    final_text = self._final_check(final_text, evidence, trace)
+        except LLMError as e:  # API failure: record it visibly instead of hiding it
+            trace.append({"step": "error", "error": str(e)})
+            final_text = f"{NOT_FOUND} (LLM error: {e})"
 
         return Answer(
             question=question,

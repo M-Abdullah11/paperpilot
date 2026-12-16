@@ -71,7 +71,7 @@ class LLM:
         h = hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()[:24]
         return Path(self.cache_dir) / f"{h}.json"
 
-    def chat(self, messages: list[dict], json_mode: bool = False, max_attempts: int = 6) -> str:
+    def chat(self, messages: list[dict], json_mode: bool = False, max_attempts: int = 8) -> str:
         payload = {
             "model": self.model,
             "messages": messages,
@@ -102,11 +102,24 @@ class LLM:
                 )
                 self.usage.seconds += time.time() - t0
                 break
-            except Exception as e:  # rate limits / transient errors on free tiers are common
+            except Exception as e:
                 status = getattr(e, "status_code", None)
-                if attempt == max_attempts - 1 or (status is not None and status < 500 and status != 429):
-                    raise
-                time.sleep(delay)
+                msg = str(e)
+                if status == 400 and "json_validate_failed" in msg and "response_format" in kwargs:
+                    # The provider rejected the model's JSON. Retry once without JSON mode;
+                    # parse_json_loose can still dig a JSON object out of plain text.
+                    kwargs.pop("response_format")
+                    continue
+                if status == 413 or "Request too large" in msg:
+                    raise LLMError(
+                        f"Request too large for your API tier ({msg[:200]}). Lower llm.max_tokens or "
+                        "agent.context_budget_tokens / retrieval.top_k in config.yaml."
+                    ) from e
+                retryable = status is None or status == 429 or status >= 500
+                if attempt == max_attempts - 1 or not retryable:
+                    raise LLMError(f"LLM call failed (HTTP {status}): {msg[:300]}") from e
+                wait = _retry_after(e) or delay  # free tiers hit per-minute limits often
+                time.sleep(wait)
                 delay = min(delay * 2, 60)
 
         content = strip_reasoning(resp.choices[0].message.content or "")
@@ -126,6 +139,22 @@ class LLM:
 
     def list_models(self) -> list[str]:
         return sorted(m.id for m in self._client.models.list().data)
+
+
+class LLMError(RuntimeError):
+    """An API call that failed for a reason retrying will not fix."""
+
+
+def _retry_after(e: Exception) -> float | None:
+    try:
+        return min(float(e.response.headers.get("retry-after")), 90.0) + 0.5
+    except Exception:
+        return None
+
+
+def estimate_tokens(messages: list[dict]) -> int:
+    """Rough count (about 4 characters per token for English); good enough for budgeting."""
+    return sum(len(m.get("content") or "") for m in messages) // 4 + 8 * len(messages)
 
 
 def strip_reasoning(text: str) -> str:

@@ -29,7 +29,7 @@ llm:
   model: openai/gpt-oss-120b         # run `python scripts/ask.py --list-models` to see what your key can use
   temperature: 0.0
   # gpt-oss is a reasoning model: its hidden reasoning counts toward max_tokens, so leave room.
-  max_tokens: 4096
+  max_tokens: 1500
   # Extra provider-specific request fields. Groq's gpt-oss accepts reasoning_effort: low | medium | high.
   # Remove this block for models that do not support it.
   extra_body:
@@ -53,4 +53,10 @@ judge:
 agent:
   max_steps: 8           # hard budget on tool calls per question
   max_revisions: 2       # how many times the self-check may send the answer back
-  read_page_chars: 6000  # how much of a page read_page returns
+  read_page_chars: 3500  # how much of a page read_page returns
+  search_k: 4            # passages per follow-up search (the first search uses retrieval.top_k)
+  # Max prompt size per call. Groq's free tier rejects a request when prompt + max_tokens is above
+  # the model's tokens-per-minute limit (8000 for many models). When the agent's conversation
+  # would pass this budget it stops exploring and answers from the evidence it has.
+  # On a paid tier, raise this (e.g. 12000).
+  context_budget_tokens: 5500

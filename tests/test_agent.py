@@ -1,6 +1,7 @@
 from conftest import ScriptedLLM
 
 from paperpilot.agent import PaperAgent
+from paperpilot.llm import LLMError
 from paperpilot.rag import NOT_FOUND
 
 
@@ -52,8 +53,28 @@ def test_bad_json_and_budget(retriever, cfg):
     llm = ScriptedLLM([
         "not json at all",
         {"action": "search", "args": {"query": "decoder"}},
-        {"action": "answer", "args": {"text": "The decoder has 8 blocks [1, 2]."}},  # forced answer
+        "The decoder has 8 blocks [1, 2].",  # forced answer is a plain-text call
         {"results": [{"i": 1, "supported": True}]},
     ])
     a = PaperAgent(retriever, llm, cfg).answer("How deep is the MAE decoder?")
-    assert a.trace[-1]["step"] == "forced_answer" and "8 blocks" in a.text
+    steps = [t["step"] for t in a.trace]
+    assert "invalid_reply" in steps and "forced_answer" in steps and steps[-1] == "final_check"
+    assert "8 blocks" in a.text
+
+
+def test_api_error_is_reported_not_hidden(retriever, cfg):
+    class FailingLLM(ScriptedLLM):
+        def chat(self, messages, json_mode=False):
+            raise LLMError("Request too large for your API tier")
+
+    a = PaperAgent(retriever, FailingLLM([]), cfg).answer("q")
+    assert a.trace[-1]["step"] == "error" and "too large" in a.text
+
+
+def test_context_budget_forces_compact_answer(retriever, cfg):
+    cfg["agent"]["context_budget_tokens"] = 10  # tiny: the first prompt is already over budget
+    llm = ScriptedLLM(["MAE masks 75 percent [1, 2, 3].", {"results": [{"i": 1, "supported": True}]}])
+    a = PaperAgent(retriever, llm, cfg).answer("What masking ratio does MAE use?")
+    forced = [t for t in a.trace if t["step"] == "forced_answer"][0]
+    assert forced["reason"] == "context budget reached" and "75" in a.text
+    assert len(llm.sent[0]) == 2  # compact call: system + one user message, no history

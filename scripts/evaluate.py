@@ -14,7 +14,7 @@ import pandas as pd
 
 import _path  # noqa: F401
 from paperpilot.config import load_config
-from paperpilot.llm import LLM
+from paperpilot.llm import LLM, LLMError
 from paperpilot.metrics import (
     LABEL_SCORE,
     UNANSWERABLE,
@@ -65,7 +65,14 @@ for q in questions:
     for name, run in systems.items():
         if (name, q["id"]) in done:
             continue
-        a = run(q["question"])
+        try:
+            a = run(q["question"])
+            err = next((t["error"] for t in a.trace if t.get("step") == "error"), None)
+        except LLMError as e:
+            err = str(e)
+        if err:  # don't save a failed run as a wrong answer; stop so a rerun can resume here
+            print(f"\n[{name}] {q['id']}: LLM error, stopping. Fix it (or wait for the rate limit) and rerun.\n{err}")
+            raise SystemExit(1)
         if unanswerable:
             label, reason = score_unanswerable(a.abstained())
         else:

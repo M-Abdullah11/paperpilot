@@ -27,6 +27,9 @@ if not args.question:
     ap.error("give a question")
 
 a = ask(args.question, args.system, cfg)
+for t in a.trace:
+    if t.get("step") == "error":
+        print(f"\nERROR: {t['error']}")
 print(f"\n{a.text}\n")
 for e in a.citations():
     print(f"  [{e.n}] {e.paper_name} (arXiv:{e.paper_id}) p.{e.page}: {e.text[:160]}...")
