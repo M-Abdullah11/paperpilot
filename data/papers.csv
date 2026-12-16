@@ -1,0 +1,31 @@
+arxiv_id,short_name,expected_title
+2010.11929,ViT,An Image is Worth 16x16 Words: Transformers for Image Recognition at Scale
+2103.00020,CLIP,Learning Transferable Visual Models From Natural Language Supervision
+2102.05918,ALIGN,Scaling Up Visual and Vision-Language Representation Learning With Noisy Text Supervision
+2303.15343,SigLIP,Sigmoid Loss for Language Image Pre-Training
+2201.12086,BLIP,BLIP: Bootstrapping Language-Image Pre-training for Unified Vision-Language Understanding and Generation
+2301.12597,BLIP-2,BLIP-2: Bootstrapping Language-Image Pre-training with Frozen Image Encoders and Large Language Models
+2305.06500,InstructBLIP,InstructBLIP: Towards General-purpose Vision-Language Models with Instruction Tuning
+2204.14198,Flamingo,Flamingo: a Visual Language Model for Few-Shot Learning
+2304.08485,LLaVA,Visual Instruction Tuning
+2310.03744,LLaVA-1.5,Improved Baselines with Visual Instruction Tuning
+2304.10592,MiniGPT-4,MiniGPT-4: Enhancing Vision-Language Understanding with Advanced Large Language Models
+2310.09478,MiniGPT-v2,MiniGPT-v2: large language model as a unified interface for vision-language multi-task learning
+2308.12966,Qwen-VL,"Qwen-VL: A Versatile Vision-Language Model for Understanding, Localization, Text Reading, and Beyond"
+2409.12191,Qwen2-VL,Qwen2-VL: Enhancing Vision-Language Model's Perception of the World at Any Resolution
+2311.03079,CogVLM,CogVLM: Visual Expert for Pretrained Language Models
+2312.14238,InternVL,InternVL: Scaling up Vision Foundation Models and Aligning for Generic Visual-Linguistic Tasks
+2306.05424,Video-ChatGPT,Video-ChatGPT: Towards Detailed Video Understanding via Large Vision and Language Models
+2303.06594,ChatCaptioner,"ChatGPT Asks, BLIP-2 Answers: Automatic Questioning Towards Enriched Visual Descriptions"
+2304.04227,Video-ChatCaptioner,Video ChatCaptioner: Towards Enriched Spatiotemporal Descriptions
+2306.13394,MME,MME: A Comprehensive Evaluation Benchmark for Multimodal Large Language Models
+2307.16125,SEED-Bench,SEED-Bench: Benchmarking Multimodal LLMs with Generative Comprehension
+2305.10355,POPE,Evaluating Object Hallucination in Large Vision-Language Models
+2306.13549,MLLM-Survey,A Survey on Multimodal Large Language Models
+2304.02643,SAM,Segment Anything
+2303.05499,Grounding-DINO,Grounding DINO: Marrying DINO with Grounded Pre-Training for Open-Set Object Detection
+2005.12872,DETR,End-to-End Object Detection with Transformers
+2104.14294,DINO,Emerging Properties in Self-Supervised Vision Transformers
+2304.07193,DINOv2,DINOv2: Learning Robust Visual Features without Supervision
+2111.06377,MAE,Masked Autoencoders Are Scalable Vision Learners
+2112.10752,LDM,High-Resolution Image Synthesis with Latent Diffusion Models
