@@ -101,7 +101,9 @@ for q in questions:
             "prompt_tokens": a.usage.prompt_tokens,
             "completion_tokens": a.usage.completion_tokens,
             "steps": len(a.trace),
-            "latency_s": round(a.latency_s, 2),
+            # LLM time for this answer, excluding rate-limit waits (counted the same for cached calls)
+            "latency_s": round(a.usage.seconds, 2),
+            "wall_s": round(a.latency_s, 2),
             "cached": a.usage.cached_calls == a.usage.calls,
         }
         rows.append(row)
@@ -129,8 +131,7 @@ for name in args.systems:
     rec["false_abstention_rate"] = round(ans["abstained"].mean(), 3) if len(ans) else None
     rec["mean_llm_calls"] = round(d["llm_calls"].mean(), 2)
     rec["mean_tokens"] = round((d["prompt_tokens"] + d["completion_tokens"]).mean(), 0)
-    uncached = d[~d["cached"].astype(bool)]
-    rec["median_latency_s"] = round(uncached["latency_s"].median(), 2) if len(uncached) else None
+    rec["median_latency_s"] = round(d["latency_s"].median(), 2) if len(d) else None
     summary.append(rec)
 
 if "baseline" in args.systems:
@@ -140,6 +141,8 @@ if "baseline" in args.systems:
             continue
         other = df[(df["system"] == rec["system"]) & (df["gold_answer"] != UNANSWERABLE)].set_index("qid")
         common = base.index.intersection(other.index)
+        if len(common) < 10:  # a p-value on a handful of questions is meaningless
+            continue
         for m in ["accuracy", "citation_precision"]:
             rec[f"p_{m}_vs_baseline"] = round(
                 paired_bootstrap_pvalue(base.loc[common, m].astype(float).tolist(), other.loc[common, m].astype(float).tolist()), 4

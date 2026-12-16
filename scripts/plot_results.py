@@ -57,8 +57,8 @@ fig.savefig(out / "comparison.png", dpi=180)
 
 # ---- cost: LLM calls and latency per question --------------------------------
 fig, axes = plt.subplots(1, 2, figsize=(7.5, 3.2))
-for ax, (m, title) in zip(axes, [("llm_calls", "LLM calls per question"), ("latency_s", "Latency per question (s)")]):
-    d = df if m == "llm_calls" else df[~df["cached"].astype(bool)]
+for ax, (m, title) in zip(axes, [("llm_calls", "LLM calls per question"), ("latency_s", "LLM time per question (s)")]):
+    d = df
     data = [d[d["system"] == s][m].astype(float).tolist() for s in systems]
     if not any(data):
         ax.set_visible(False)

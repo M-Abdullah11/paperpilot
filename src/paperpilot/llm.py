@@ -82,9 +82,15 @@ class LLM:
         }
         cp = self._cache_path(payload)
         if cp and cp.exists():
+            # A cache hit still counts what the call cost when it was first made, so token and
+            # latency numbers stay comparable between systems that share cached calls.
+            hit = json.loads(cp.read_text())
             self.usage.calls += 1
             self.usage.cached_calls += 1
-            return json.loads(cp.read_text())["content"]
+            self.usage.prompt_tokens += hit.get("prompt_tokens", 0)
+            self.usage.completion_tokens += hit.get("completion_tokens", 0)
+            self.usage.seconds += hit.get("seconds", 0.0)
+            return hit["content"]
 
         kwargs = {"response_format": {"type": "json_object"}} if json_mode else {}
         if self.extra_body:
@@ -124,13 +130,15 @@ class LLM:
                 delay = min(delay * 2, 60)
 
         content = strip_reasoning(resp.choices[0].message.content or "")
+        seconds = time.time() - t0  # time of the successful call only; rate-limit waits are excluded
+        pt = (resp.usage.prompt_tokens or 0) if resp.usage else 0
+        ct = (resp.usage.completion_tokens or 0) if resp.usage else 0
         self.usage.calls += 1
-        if resp.usage:
-            self.usage.prompt_tokens += resp.usage.prompt_tokens or 0
-            self.usage.completion_tokens += resp.usage.completion_tokens or 0
+        self.usage.prompt_tokens += pt
+        self.usage.completion_tokens += ct
         if cp:
             cp.parent.mkdir(parents=True, exist_ok=True)
-            cp.write_text(json.dumps({"content": content}))
+            cp.write_text(json.dumps({"content": content, "prompt_tokens": pt, "completion_tokens": ct, "seconds": seconds}))
         return content
 
     def chat_json(self, messages: list[dict]) -> dict:

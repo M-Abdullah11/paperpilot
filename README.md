@@ -131,7 +131,7 @@ cached on disk, so re-running the evaluation reproduces the same outputs.
   * *Citation hit rate*: share of answers with at least one gold page cited.
   * *Gold page retrieved*: whether any gold page appeared in the evidence at all (separates retrieval failures from citation failures).
   * *Abstention accuracy*: share of unanswerable questions where the system refuses.
-  * *Cost*: LLM calls, tokens and latency per question.
+  * *Cost*: LLM calls, tokens and LLM time per question (time spent waiting on free-tier rate limits is excluded, so latency reflects the method, not the quota).
 * 95% confidence intervals by bootstrap over questions; p-values by paired bootstrap against the baseline.
 
 ## 4. Results
