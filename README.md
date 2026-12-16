@@ -1,9 +1,44 @@
 # PaperPilot: Agentic RAG with Verified Page-Level Citations for Scientific Papers
 
-> **Status:** code complete; results below are filled in from `results/summary.csv` after running the evaluation.
-> Every number in this README comes from a real run of `scripts/evaluate.py`.
+> **Status:** the code is complete and tested. The results section is filled in from a real run of
+> `scripts/evaluate.py`; until then its numbers are shown as `[ ]` placeholders.
 
+<!-- After recording the demo, save it as docs/demo.gif and remove these comment markers:
 <p align="center"><img src="docs/demo.gif" width="720" alt="PaperPilot demo"></p>
+-->
+
+**Contents:** [In plain words](#in-plain-words) · [Abstract](#abstract) · [Method](#2-method) ·
+[Results](#4-results) · [Limitations](#6-limitations) · [Getting started (step by step)](#7-getting-started-step-by-step) ·
+[Troubleshooting](#8-troubleshooting)
+
+## In plain words
+
+You ask a question such as *"How many learnable queries does the Q-Former in BLIP-2 use?"*.
+PaperPilot searches 30 research papers, writes a short answer, and puts a number like `[2]` after
+every sentence. Each number points to **one paper and one page**, so you can open the PDF and check
+the claim yourself.
+
+The answer looks like this (format only; real answers come from your run):
+
+```
+<one or two sentences answering the question> [1].
+<another fact from a second paper> [3].
+
+  [1] BLIP-2 (arXiv:2301.12597) p.<page>: "<the passage that supports the sentence>..."
+  [3] <paper> (arXiv:<id>) p.<page>: "<passage>..."
+```
+
+The project compares two ways of doing this:
+
+| | **Plain RAG (baseline)** | **Agent + self-check** |
+|---|---|---|
+| Search | once, with your exact words | as many times as needed, with rewritten queries |
+| Reading | 6 short passages | can also read whole pages |
+| Checking | none | every sentence is checked against the passage it cites; unsupported sentences are fixed or removed |
+| Cost | 1 LLM call | several LLM calls |
+
+The research question: **does the extra work make answers and citations more correct, and what does it cost?**
+The evaluation measures both on a set of hand-checked questions.
 
 ## Abstract
 
@@ -105,8 +140,10 @@ cached on disk, so re-running the evaluation reproduces the same outputs.
 | Agent (no self-check) | [ ] | [ ] | [ ] | [ ] | [ ] | [ ] | [ ] s |
 | Agent + self-check | [ ] | [ ] | [ ] | [ ] | [ ] | [ ] | [ ] s |
 
+<!-- After running scripts/plot_results.py, remove these comment markers:
 <p align="center"><img src="results/comparison.png" width="900" alt="Quality comparison"></p>
 <p align="center"><img src="results/cost.png" width="600" alt="Cost comparison"></p>
+-->
 
 **Findings.** *(Write 3 to 4 short findings from your real numbers. Things to look at:)*
 1. Where did the agent help most: single-paper numeric questions, or comparisons? (`qtype` column in `results/per_question.csv`)
@@ -132,30 +169,186 @@ number, verifier too strict or too lenient, the agent looping on searches.)*
   is only in a figure cannot be answered.
 * **Page-level citations** are checked, not sentence-level spans.
 
-## 7. How to run
+## 7. Getting started (step by step)
 
-```bash
-git clone https://github.com/<you>/paperpilot && cd paperpilot
-python -m venv .venv && source .venv/bin/activate        # Windows: .venv\Scripts\activate
+Total time: about 30 minutes of setup and running, plus 2 to 3 hours to check the questions by hand.
+You need **Python 3.10 or newer**, **git**, and about **2 GB** of free disk space (PyTorch and the
+embedding model). No GPU is needed.
+
+Commands are shown for **Windows (PowerShell)**. On macOS or Linux, use the line marked `# macOS/Linux` where it differs.
+
+### Step 0. Get the code and install
+
+```powershell
+git clone https://github.com/M-Abdullah11/paperpilot
+cd paperpilot
+python -m venv .venv
+.venv\Scripts\activate              # macOS/Linux: source .venv/bin/activate
 pip install -r requirements.txt
-cp .env.example .env        # then put your GROQ_API_KEY (free at console.groq.com) in .env
-
-python scripts/ingest.py         # download 30 PDFs, extract pages, chunk  -> data/chunks.jsonl
-python scripts/build_index.py    # embed + FAISS                           -> data/index/
-python scripts/ask.py "What masking ratio does MAE use?" --system agent --trace
-python scripts/ask.py --list-models              # see which models your key can use
-
-python scripts/draft_questions.py                # drafts to check by hand -> eval/questions_draft.jsonl
-python scripts/evaluate.py                       # -> results/per_question.csv, summary.csv
-python scripts/plot_results.py                   # -> results/comparison.png, cost.png
-python scripts/judge_agreement.py --export 25    # grade a sample yourself, then run without --export
-
-streamlit run app.py                             # demo
-pytest                                           # unit tests (no network or API key needed)
 ```
 
-Swap the model or provider in `config.yaml` (`llm.provider`, `llm.model`). Any OpenAI-compatible
-endpoint works, including a local Ollama server.
+You should see `(.venv)` at the start of your prompt. Run every later command inside this activated
+environment, from the `paperpilot` folder. If PowerShell says running scripts is disabled, run
+`Set-ExecutionPolicy -Scope CurrentUser RemoteSigned` once and try again.
+
+Check the install (no internet or API key needed):
+
+```powershell
+pytest
+```
+
+Expected: `17 passed`.
+
+### Step 1. Add your free Groq API key
+
+1. Sign in at [console.groq.com](https://console.groq.com), open **API Keys**, click **Create API Key**, and copy it.
+2. Make your private settings file from the template:
+   ```powershell
+   copy .env.example .env             # macOS/Linux: cp .env.example .env
+   notepad .env                       # or open it in VS Code
+   ```
+3. Put your key after the `=` sign, with no quotes or spaces, and save:
+   ```
+   GROQ_API_KEY=gsk_your_key_here
+   ```
+
+`.env` is listed in `.gitignore`, so git will never upload it. **Never paste the key into code,
+`config.yaml`, an issue, or a chat.** Check that it works and see which models your key can use:
+
+```powershell
+python scripts/ask.py --list-models
+```
+
+If `llama-3.3-70b-versatile` is not in the list, open `config.yaml` and set `llm.model` and
+`judge.model` to a model that is.
+
+### Step 2. Download and prepare the papers
+
+```powershell
+python scripts/ingest.py
+```
+
+What happens: the script checks each arXiv ID in `data/papers.csv` against its real title, downloads
+the 30 PDFs into `data/pdfs/` (about 2 minutes, because arXiv asks for a pause between downloads),
+reads every page, and cuts the text into chunks.
+
+Expected output ends with a line like `Wrote <number> chunks from <number> pages of 30 papers`.
+If you see a `WARNING <id>: expected ... but arXiv says ...` line, that arXiv ID is wrong: fix it in `data/papers.csv`
+and run the script again (downloaded PDFs are not downloaded twice).
+
+### Step 3. Build the search index
+
+```powershell
+python scripts/build_index.py
+```
+
+The first run downloads the embedding model `BAAI/bge-small-en-v1.5` (about 130 MB) from Hugging Face.
+It then turns every chunk into a vector and saves the index in `data/index/`.
+Expected: `Indexed <number> chunks with BAAI/bge-small-en-v1.5 in <seconds>s` (a few minutes on a laptop CPU).
+
+### Step 4. Ask a question
+
+```powershell
+python scripts/ask.py "What masking ratio does MAE use?" --system baseline
+python scripts/ask.py "What masking ratio does MAE use?" --system agent --trace
+```
+
+You get the answer, the cited passages with paper and page, and how many LLM calls it took.
+`--trace` also prints the agent's steps: each search, each page it read, and the self-check result.
+The three systems are `baseline`, `agent_noverify` (agent without the self-check) and `agent`.
+
+### Step 5. Build the test questions (the important manual step)
+
+```powershell
+python scripts/draft_questions.py
+```
+
+This writes about 55 **draft** questions to `eval/questions_draft.jsonl`, each with the page it came
+from. An LLM wrote them, so they can be wrong. For each draft you keep:
+
+1. Open the PDF in `data/pdfs/` at the given page and check that the answer is really there.
+2. Rewrite the question in your own words, so it does not copy the passage.
+3. Correct the answer and the page numbers if needed, and add every page where the answer appears.
+4. Change `"verified": false` to `"verified": true` and paste the line into `eval/questions.jsonl`.
+
+Then add about 5 questions whose answer is **not** in any of the papers, for example about a paper
+that is not in the list, with `"answer": "NOT_IN_CORPUS"` and `"sources": []`. They test whether the
+system admits it does not know. Aim for 50 questions in total. The format is in [`eval/README.md`](eval/README.md).
+
+### Step 6. Run the evaluation
+
+```powershell
+python scripts/evaluate.py --limit 3        # quick test on 3 questions first
+python scripts/evaluate.py                  # the full run
+python scripts/plot_results.py
+```
+
+The full run takes 20 to 60 minutes, depending on Groq's free-tier limits. It saves after every answer,
+so if it stops (rate limit, lost connection), run the same command again and it continues where it
+stopped. Every LLM reply is cached in `.cache/`, so a rerun gives the same answers for free.
+
+What you get in `results/`:
+
+| File | What it holds |
+|---|---|
+| `per_question.csv` | one row per question and system: answer, judge grade, cited pages, cost |
+| `summary.csv` | the averages, 95% confidence intervals and p-values for the results table above |
+| `traces.jsonl` | every step the agent took, for the error analysis |
+| `comparison.png`, `cost.png` | the charts |
+
+### Step 7. Check the judge (15 minutes)
+
+An LLM grades the answers, so measure how far you can trust it:
+
+```powershell
+python scripts/judge_agreement.py --export 25
+```
+
+Open `results/judge_sample.csv`, hide the `judge_label` column, and fill in `human_label` with
+`correct`, `partial` or `incorrect` for each answer. Then run:
+
+```powershell
+python scripts/judge_agreement.py
+```
+
+It prints the agreement and Cohen's kappa. Put both numbers in section 3.
+
+### Step 8. Fill in this README and record the demo
+
+1. Copy the numbers from `results/summary.csv` into the results table and the abstract, replacing every `[ ]`.
+2. Write the findings and error analysis (sections 4 and 5) from your own results and traces.
+3. Remove the comment markers around the chart images in section 4.
+4. Start the demo and record 20 to 30 seconds of asking a question and opening the sources and trace
+   (on Windows, [ScreenToGif](https://www.screentogif.com) is free). Save it as `docs/demo.gif` and
+   remove the comment markers at the top of this file.
+   ```powershell
+   streamlit run app.py
+   ```
+5. Commit and push:
+   ```powershell
+   git add README.md results eval/questions.jsonl docs/demo.gif
+   git commit -m "Add evaluation results, charts and demo"
+   git push
+   ```
+
+### Changing the model
+
+Everything is set in [`config.yaml`](config.yaml). To use OpenRouter, put `OPENROUTER_API_KEY=...`
+in `.env` and set `llm.provider: openrouter` and an OpenRouter model name. Any OpenAI-compatible
+server works, including a local Ollama (`provider: custom`). Keep the judge model the same across
+all runs you compare.
+
+## 8. Troubleshooting
+
+| Problem | Fix |
+|---|---|
+| `Set GROQ_API_KEY in your environment or in a .env file` | `.env` is missing or is not in the `paperpilot` folder, or the line has a typo. See Step 1. |
+| `401` / `invalid api key` | The key was copied incompletely. Create a new one at console.groq.com. |
+| `429` / `rate limit` | The free tier allows a limited number of requests per minute and per day. The script waits and retries; if the daily limit is used up, run it again the next day and it continues. |
+| `model ... does not exist` / `decommissioned` | Run `python scripts/ask.py --list-models` and set a listed model in `config.yaml`. |
+| `Index and chunks.jsonl are out of sync` | You re-ran `ingest.py`. Run `build_index.py` again. |
+| `No module named paperpilot` / `streamlit` | The virtual environment is not active. Run `.venv\Scripts\activate`. |
+| Downloads from Hugging Face or arXiv fail | Check your internet connection or VPN and run the step again. |
 
 ## Repository layout
 
