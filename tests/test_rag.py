@@ -59,3 +59,26 @@ def test_strip_reasoning():
     from paperpilot.llm import strip_reasoning
 
     assert strip_reasoning("<think>hmm\nok</think>\nThe answer [1].") == "The answer [1]."
+
+
+def test_json_mode_rejection_falls_back_to_plain_text():
+    from types import SimpleNamespace
+
+    from paperpilot.llm import LLM
+
+    class Rejected(Exception):
+        status_code = 400
+
+    calls = []
+
+    def create(**kw):
+        calls.append(kw)
+        if "response_format" in kw:
+            raise Rejected("Error code: 400 - Failed to validate JSON. Please adjust your prompt.")
+        msg = SimpleNamespace(content='Sure: {"action": "answer", "args": {"text": "ok"}}')
+        return SimpleNamespace(choices=[SimpleNamespace(message=msg)], usage=None)
+
+    llm = LLM(model="m", base_url="http://localhost", api_key="k")
+    llm._client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
+    assert llm.chat_json([{"role": "user", "content": "x"}])["action"] == "answer"
+    assert len(calls) == 2 and "response_format" not in calls[1]

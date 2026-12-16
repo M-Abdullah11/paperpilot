@@ -39,6 +39,7 @@ out_dir.mkdir(parents=True, exist_ok=True)
 pq_path, trace_path = out_dir / "per_question.csv", out_dir / "traces.jsonl"
 
 questions = [json.loads(l) for l in open(cfg["paths"]["questions"], encoding="utf-8") if l.strip()]
+all_text = {q["id"]: q["question"] for q in questions}
 if not args.include_unverified:
     unverified = [q["id"] for q in questions if not q.get("verified")]
     if unverified:
@@ -51,6 +52,8 @@ done = set()
 rows = []
 if pq_path.exists():
     prev = pd.read_csv(pq_path)
+    # keyed on the question text too, so editing a question re-runs it instead of reusing a stale row
+    prev = prev[[all_text.get(qid) == text for qid, text in zip(prev["qid"], prev["question"])]]
     rows = prev.to_dict("records")
     done = set(zip(prev["system"], prev["qid"]))
 

@@ -105,7 +105,8 @@ class LLM:
             except Exception as e:
                 status = getattr(e, "status_code", None)
                 msg = str(e)
-                if status == 400 and "json_validate_failed" in msg and "response_format" in kwargs:
+                json_rejected = "json_validate_failed" in msg or "validate json" in msg.lower()
+                if status == 400 and json_rejected and "response_format" in kwargs:
                     # The provider rejected the model's JSON. Retry once without JSON mode;
                     # parse_json_loose can still dig a JSON object out of plain text.
                     kwargs.pop("response_format")
