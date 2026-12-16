@@ -265,17 +265,35 @@ The three systems are `baseline`, `agent_noverify` (agent without the self-check
 python scripts/draft_questions.py
 ```
 
-This writes about 55 **draft** questions to `eval/questions_draft.jsonl`, each with the page it came
-from. An LLM wrote them, so they can be wrong. For each draft you keep:
+This writes about 50 **draft** questions to `eval/questions_draft.jsonl`, each with the page it came
+from. An LLM wrote them, so they can be wrong. Go through them with the review tool:
 
-1. Open the PDF in `data/pdfs/` at the given page and check that the answer is really there.
-2. Rewrite the question in your own words, so it does not copy the passage.
-3. Correct the answer and the page numbers if needed, and add every page where the answer appears.
-4. Change `"verified": false` to `"verified": true` and paste the line into `eval/questions.jsonl`.
+```powershell
+python scripts/review_questions.py
+```
+
+For each draft it shows the question, the proposed answer, the source passage, and a link that opens
+the PDF at the right page. Check the answer in the PDF, then press `k` to keep it or `s` to skip it.
+When you keep one, reword the question in your own words (so it does not copy the passage), and fix
+the answer and pages if needed (list every page where the answer appears). Kept questions are saved to
+`eval/questions.jsonl`. Press `q` to stop at any time; running it again continues where you stopped.
 
 Then add about 5 questions whose answer is **not** in any of the papers, for example about a paper
-that is not in the list, with `"answer": "NOT_IN_CORPUS"` and `"sources": []`. They test whether the
-system admits it does not know. Aim for 50 questions in total. The format is in [`eval/README.md`](eval/README.md).
+that is not in the list. Answer them with `NOT_IN_CORPUS`. They test whether the system admits it
+does not know:
+
+```powershell
+python scripts/review_questions.py --add
+```
+
+Aim for about 50 questions in total. If you kept too few, draft more into a separate file and review those:
+
+```powershell
+python scripts/draft_questions.py --n-single 20 --n-compare 5 --seed 2 --out eval/more_drafts.jsonl
+python scripts/review_questions.py --drafts eval/more_drafts.jsonl
+```
+
+The file format is in [`eval/README.md`](eval/README.md).
 
 ### Step 6. Run the evaluation
 

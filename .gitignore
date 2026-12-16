@@ -10,3 +10,4 @@ data/manifest.csv
 .cache/
 .pytest_cache/
 *.egg-info/
+eval/.reviewed_drafts

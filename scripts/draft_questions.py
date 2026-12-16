@@ -15,6 +15,7 @@ import argparse
 import json
 import random
 import re
+from pathlib import Path
 from collections import defaultdict
 
 import _path  # noqa: F401
@@ -51,6 +52,7 @@ ap = argparse.ArgumentParser()
 ap.add_argument("--n-single", type=int, default=50)
 ap.add_argument("--n-compare", type=int, default=8)
 ap.add_argument("--seed", type=int, default=13)
+ap.add_argument("--out", default=None, help="output file (default eval/questions_draft.jsonl, overwritten)")
 ap.add_argument("--config", default=None)
 args = ap.parse_args()
 cfg = load_config(args.config)
@@ -87,9 +89,9 @@ for _ in range(args.n_compare):
     drafts.append({**out, "sources": [{"paper_id": c1.paper_id, "page": c1.page}, {"paper_id": c2.paper_id, "page": c2.page}],
                    "paper": f"{c1.paper_name} vs {c2.paper_name}", "passage": c1.text + "\n---\n" + c2.text})
 
-path = cfg["paths"]["questions"].replace("questions.jsonl", "questions_draft.jsonl")
+path = args.out or cfg["paths"]["questions"].replace("questions.jsonl", "questions_draft.jsonl")
 with open(path, "w", encoding="utf-8") as f:
     for i, d in enumerate(drafts, start=1):
-        d = {"id": f"draft{i:03d}", "verified": False, **d}
+        d = {"id": f"{Path(path).stem}_{i:03d}", "verified": False, **d}
         f.write(json.dumps(d, ensure_ascii=False) + "\n")
 print(f"Wrote {len(drafts)} drafts to {path}. Check each by hand before using it.")
