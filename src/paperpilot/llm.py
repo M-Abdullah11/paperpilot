@@ -1,0 +1,133 @@
+"""A thin, swappable LLM client.
+
+Groq, OpenRouter, Ollama and vLLM all speak the OpenAI chat-completions protocol,
+so one client with a configurable base_url covers every provider. Responses are
+cached on disk keyed by (model, messages, params): re-running an evaluation is
+free and gives identical outputs, which matters for reproducible numbers.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+
+
+@dataclass
+class Usage:
+    calls: int = 0
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+    cached_calls: int = 0
+    seconds: float = 0.0
+
+    def add(self, other: "Usage") -> None:
+        for k in vars(self):
+            setattr(self, k, getattr(self, k) + getattr(other, k))
+
+
+@dataclass
+class LLM:
+    model: str
+    base_url: str
+    api_key: str
+    temperature: float = 0.0
+    max_tokens: int = 1024
+    cache_dir: str | None = None
+    usage: Usage = field(default_factory=Usage)
+
+    def __post_init__(self):
+        from openai import OpenAI
+
+        self._client = OpenAI(base_url=self.base_url, api_key=self.api_key or "none", max_retries=0)
+
+    @classmethod
+    def from_config(cls, cfg: dict, section: str = "llm") -> "LLM":
+        llm_cfg = cfg[section]
+        prov_name = llm_cfg.get("provider", cfg["llm"]["provider"])
+        prov = cfg["llm"]["providers"][prov_name]
+        key = os.environ.get(prov["api_key_env"], "")
+        if not key and prov_name != "custom":
+            raise RuntimeError(
+                f"Set {prov['api_key_env']} in your environment or in a .env file (see .env.example)."
+            )
+        return cls(
+            model=llm_cfg["model"],
+            base_url=prov["base_url"],
+            api_key=key,
+            temperature=llm_cfg.get("temperature", cfg["llm"]["temperature"]),
+            max_tokens=llm_cfg.get("max_tokens", cfg["llm"]["max_tokens"]),
+            cache_dir=cfg["paths"]["cache_dir"],
+        )
+
+    def _cache_path(self, payload: dict) -> Path | None:
+        if not self.cache_dir:
+            return None
+        h = hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()[:24]
+        return Path(self.cache_dir) / f"{h}.json"
+
+    def chat(self, messages: list[dict], json_mode: bool = False, max_attempts: int = 6) -> str:
+        payload = {
+            "model": self.model,
+            "messages": messages,
+            "temperature": self.temperature,
+            "max_tokens": self.max_tokens,
+            "json": json_mode,
+        }
+        cp = self._cache_path(payload)
+        if cp and cp.exists():
+            self.usage.calls += 1
+            self.usage.cached_calls += 1
+            return json.loads(cp.read_text())["content"]
+
+        kwargs = {"response_format": {"type": "json_object"}} if json_mode else {}
+        delay = 2.0
+        for attempt in range(max_attempts):
+            try:
+                t0 = time.time()
+                resp = self._client.chat.completions.create(
+                    model=self.model,
+                    messages=messages,
+                    temperature=self.temperature,
+                    max_tokens=self.max_tokens,
+                    **kwargs,
+                )
+                self.usage.seconds += time.time() - t0
+                break
+            except Exception as e:  # rate limits / transient errors on free tiers are common
+                status = getattr(e, "status_code", None)
+                if attempt == max_attempts - 1 or (status is not None and status < 500 and status != 429):
+                    raise
+                time.sleep(delay)
+                delay = min(delay * 2, 60)
+
+        content = resp.choices[0].message.content or ""
+        self.usage.calls += 1
+        if resp.usage:
+            self.usage.prompt_tokens += resp.usage.prompt_tokens or 0
+            self.usage.completion_tokens += resp.usage.completion_tokens or 0
+        if cp:
+            cp.parent.mkdir(parents=True, exist_ok=True)
+            cp.write_text(json.dumps({"content": content}))
+        return content
+
+    def chat_json(self, messages: list[dict]) -> dict:
+        """Ask for JSON; if the model wraps it in prose or a code fence, dig it out."""
+        raw = self.chat(messages, json_mode=True)
+        return parse_json_loose(raw)
+
+    def list_models(self) -> list[str]:
+        return sorted(m.id for m in self._client.models.list().data)
+
+
+def parse_json_loose(raw: str) -> dict:
+    try:
+        return json.loads(raw)
+    except json.JSONDecodeError:
+        m = re.search(r"\{.*\}", raw, re.S)
+        if m:
+            return json.loads(m.group(0))
+        raise ValueError(f"Model did not return JSON: {raw[:200]}")
