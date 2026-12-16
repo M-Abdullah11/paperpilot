@@ -110,7 +110,7 @@ cites and labels it supported or not. Sentences without a citation fail without 
 Failures are sent back to the agent with the reason; after 2 revisions, unsupported sentences are
 removed, so the final answer only contains checked claims (or an abstention).
 
-**Model.** `[MODEL]` via `[PROVIDER]` (OpenAI-compatible API), temperature 0. LLM responses are
+**Model.** `openai/gpt-oss-120b` (open-weight, reasoning effort "low") via Groq (OpenAI-compatible API), temperature 0. LLM responses are
 cached on disk, so re-running the evaluation reproduces the same outputs.
 
 ## 3. Experimental setup
@@ -123,7 +123,7 @@ cached on disk, so re-running the evaluation reproduces the same outputs.
   (the answer is not in the corpus). See [`eval/README.md`](eval/README.md).
 * **Systems:** Plain RAG, Agent without self-check (ablation), Agent with self-check.
 * **Metrics:**
-  * *Answer accuracy*: LLM judge (`[JUDGE MODEL]`) compares with the reference: correct 1, partial 0.5, incorrect 0.
+  * *Answer accuracy*: LLM judge (`openai/gpt-oss-120b`) compares with the reference: correct 1, partial 0.5, incorrect 0.
     The judge agreed with my own grades on **[J]%** of a random sample of **[S]** answers (Cohen's κ = **[κ]**).
   * *Citation precision*: share of cited pages that are gold source pages.
   * *Citation hit rate*: share of answers with at least one gold page cited.
@@ -219,7 +219,7 @@ Expected: `17 passed`.
 python scripts/ask.py --list-models
 ```
 
-If `llama-3.3-70b-versatile` is not in the list, open `config.yaml` and set `llm.model` and
+If `openai/gpt-oss-120b` is not in the list, open `config.yaml` and set `llm.model` and
 `judge.model` to a model that is.
 
 ### Step 2. Download and prepare the papers

@@ -36,6 +36,7 @@ class LLM:
     api_key: str
     temperature: float = 0.0
     max_tokens: int = 1024
+    extra_body: dict | None = None
     cache_dir: str | None = None
     usage: Usage = field(default_factory=Usage)
 
@@ -60,6 +61,7 @@ class LLM:
             api_key=key,
             temperature=llm_cfg.get("temperature", cfg["llm"]["temperature"]),
             max_tokens=llm_cfg.get("max_tokens", cfg["llm"]["max_tokens"]),
+            extra_body=llm_cfg.get("extra_body", cfg["llm"].get("extra_body")),
             cache_dir=cfg["paths"]["cache_dir"],
         )
 
@@ -76,6 +78,7 @@ class LLM:
             "temperature": self.temperature,
             "max_tokens": self.max_tokens,
             "json": json_mode,
+            "extra": self.extra_body or {},
         }
         cp = self._cache_path(payload)
         if cp and cp.exists():
@@ -84,6 +87,8 @@ class LLM:
             return json.loads(cp.read_text())["content"]
 
         kwargs = {"response_format": {"type": "json_object"}} if json_mode else {}
+        if self.extra_body:
+            kwargs["extra_body"] = self.extra_body
         delay = 2.0
         for attempt in range(max_attempts):
             try:
@@ -104,7 +109,7 @@ class LLM:
                 time.sleep(delay)
                 delay = min(delay * 2, 60)
 
-        content = resp.choices[0].message.content or ""
+        content = strip_reasoning(resp.choices[0].message.content or "")
         self.usage.calls += 1
         if resp.usage:
             self.usage.prompt_tokens += resp.usage.prompt_tokens or 0
@@ -121,6 +126,11 @@ class LLM:
 
     def list_models(self) -> list[str]:
         return sorted(m.id for m in self._client.models.list().data)
+
+
+def strip_reasoning(text: str) -> str:
+    """Some open models (e.g. Qwen3, DeepSeek-R1) put their reasoning in <think> tags; keep only the answer."""
+    return re.sub(r"<think>.*?</think>", "", text, flags=re.S).strip()
 
 
 def parse_json_loose(raw: str) -> dict:

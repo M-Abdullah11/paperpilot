@@ -53,3 +53,9 @@ def test_token_f1_and_stats():
     lo, hi = bootstrap_ci([0, 1] * 25)
     assert lo < 0.5 < hi
     assert paired_bootstrap_pvalue([0] * 30, [1] * 30) < 0.01
+
+
+def test_strip_reasoning():
+    from paperpilot.llm import strip_reasoning
+
+    assert strip_reasoning("<think>hmm\nok</think>\nThe answer [1].") == "The answer [1]."

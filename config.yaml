@@ -26,9 +26,14 @@ retrieval:
 llm:
   # Any OpenAI-compatible endpoint works. Swap provider/model here, nothing else changes.
   provider: groq                     # groq | openrouter | custom
-  model: llama-3.3-70b-versatile     # check `python -m paperpilot.cli models` for what your key can use
+  model: openai/gpt-oss-120b         # run `python scripts/ask.py --list-models` to see what your key can use
   temperature: 0.0
-  max_tokens: 1024
+  # gpt-oss is a reasoning model: its hidden reasoning counts toward max_tokens, so leave room.
+  max_tokens: 4096
+  # Extra provider-specific request fields. Groq's gpt-oss accepts reasoning_effort: low | medium | high.
+  # Remove this block for models that do not support it.
+  extra_body:
+    reasoning_effort: low
   providers:
     groq:
       base_url: https://api.groq.com/openai/v1
@@ -43,7 +48,7 @@ llm:
 judge:
   # The model that grades answers in evaluation. Keep it fixed across all runs you compare.
   provider: groq
-  model: llama-3.3-70b-versatile
+  model: openai/gpt-oss-120b
 
 agent:
   max_steps: 8           # hard budget on tool calls per question
