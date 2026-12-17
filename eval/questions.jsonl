@@ -1,0 +1,1 @@
+{"question": "In the DETR paper, how much does the average precision (AP) drop when the feed-forward networks (FFNs) are removed, reducing the total number of parameters from 41.3 M to 28.7 M?", "answer": "2.3 AP", "sources": [{"paper_id": "2005.12872", "page": 11}], "type": "numeric", "verified": true, "from_draft": "draft001", "id": "q001"}

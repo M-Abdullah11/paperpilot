@@ -1,0 +1,4 @@
+system,n_questions,n_answerable,n_unanswerable,accuracy,accuracy_ci95,citation_precision,citation_precision_ci95,citation_hit,citation_hit_ci95,retrieval_recall,retrieval_recall_ci95,token_f1,abstention_acc,false_abstention_rate,mean_llm_calls,mean_tokens,median_latency_s,p_accuracy_vs_baseline,p_citation_precision_vs_baseline
+baseline,1,1,0,0.0,"[0.00, 0.00]",0.0,"[0.00, 0.00]",0.0,"[0.00, 0.00]",0.0,"[0.00, 0.00]",0.0,,1.0,1.0,2393.0,1.6,,
+agent_noverify,1,1,0,1.0,"[1.00, 1.00]",1.0,"[1.00, 1.00]",1.0,"[1.00, 1.00]",1.0,"[1.00, 1.00]",0.138,,0.0,4.0,15408.0,69.2,0.0002,0.0002
+agent,1,1,0,1.0,"[1.00, 1.00]",1.0,"[1.00, 1.00]",1.0,"[1.00, 1.00]",1.0,"[1.00, 1.00]",0.138,,0.0,5.0,914.0,6.85,0.0002,0.0002
