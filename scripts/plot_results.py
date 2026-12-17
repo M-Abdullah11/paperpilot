@@ -25,6 +25,10 @@ args = ap.parse_args()
 cfg = load_config(args.config)
 out = Path(cfg["paths"]["results_dir"])
 df = pd.read_csv(out / "per_question.csv")
+# only questions every system has finished, so all bars cover the same questions
+n_sys = df["system"].nunique()
+complete = df.groupby("qid")["system"].nunique()
+df = df[df["qid"].isin(complete[complete == n_sys].index)]
 ans = df[df["gold_answer"] != UNANSWERABLE]
 systems = [s for s in COLORS if s in set(df["system"])]
 

@@ -31,6 +31,8 @@ ap = argparse.ArgumentParser()
 ap.add_argument("--systems", nargs="+", default=list(SYSTEMS), choices=SYSTEMS)
 ap.add_argument("--limit", type=int, default=None)
 ap.add_argument("--include-unverified", action="store_true")
+ap.add_argument("--summary-only", action="store_true",
+                help="don't run anything; summarise only the questions that all systems have finished")
 ap.add_argument("--config", default=None)
 args = ap.parse_args()
 cfg = load_config(args.config)
@@ -57,60 +59,65 @@ if pq_path.exists():
     rows = prev.to_dict("records")
     done = set(zip(prev["system"], prev["qid"]))
 
-retriever = load_retriever(cfg)
-llm = LLM.from_config(cfg, "llm")
-judge = LLM.from_config(cfg, "judge")
-systems = {s: make_system(s, retriever, llm, cfg) for s in args.systems}
+if args.summary_only:
+    finished = [q for q in questions if all((s, q["id"]) in done for s in args.systems)]
+    print(f"Summary only: {len(finished)} of {len(questions)} questions are finished for every system.")
+    questions = finished
+else:
+    retriever = load_retriever(cfg)
+    llm = LLM.from_config(cfg, "llm")
+    judge = LLM.from_config(cfg, "judge")
+    systems = {s: make_system(s, retriever, llm, cfg) for s in args.systems}
 
-for q in questions:
-    gold = [(s["paper_id"], int(s["page"])) for s in q.get("sources", [])]
-    unanswerable = q["answer"] == UNANSWERABLE
-    for name, run in systems.items():
-        if (name, q["id"]) in done:
-            continue
-        try:
-            a = run(q["question"])
-            err = next((t["error"] for t in a.trace if t.get("step") == "error"), None)
-        except LLMError as e:
-            err = str(e)
-        if err:  # don't save a failed run as a wrong answer; stop so a rerun can resume here
-            print(f"\n[{name}] {q['id']}: LLM error, stopping. Fix it (or wait for the rate limit) and rerun.\n{err}")
-            raise SystemExit(1)
-        if unanswerable:
-            label, reason = score_unanswerable(a.abstained())
-        else:
-            label, reason = judge_answer(judge, q["question"], q["answer"], a.text)
-        seen = list({(e.paper_id, e.page) for e in a.evidence})
-        cs = citation_scores(a.cited_pages(), gold, seen) if not unanswerable else {}
-        row = {
-            "system": name,
-            "qid": q["id"],
-            "qtype": q.get("type", ""),
-            "question": q["question"],
-            "gold_answer": q["answer"],
-            "answer": a.text,
-            "judge_label": label,
-            "judge_reason": reason,
-            "accuracy": LABEL_SCORE[label],
-            "token_f1": token_f1(a.text, q["answer"]) if not unanswerable else None,
-            "abstained": a.abstained(),
-            "gold_pages": ";".join(f"{p}:{n}" for p, n in gold),
-            "cited_pages": ";".join(f"{p}:{n}" for p, n in a.cited_pages()),
-            **cs,
-            "llm_calls": a.usage.calls,
-            "prompt_tokens": a.usage.prompt_tokens,
-            "completion_tokens": a.usage.completion_tokens,
-            "steps": len(a.trace),
-            # LLM time for this answer, excluding rate-limit waits (counted the same for cached calls)
-            "latency_s": round(a.usage.seconds, 2),
-            "wall_s": round(a.latency_s, 2),
-            "cached": a.usage.cached_calls == a.usage.calls,
-        }
-        rows.append(row)
-        pd.DataFrame(rows).to_csv(pq_path, index=False)  # save after every answer
-        with open(trace_path, "a", encoding="utf-8") as f:
-            f.write(json.dumps({"system": name, "qid": q["id"], "answer": a.text, "trace": a.trace}) + "\n")
-        print(f"[{name:15s}] {q['id']}: {label:9s} cites={row['cited_pages'] or '-'}")
+    for q in questions:
+        gold = [(s["paper_id"], int(s["page"])) for s in q.get("sources", [])]
+        unanswerable = q["answer"] == UNANSWERABLE
+        for name, run in systems.items():
+            if (name, q["id"]) in done:
+                continue
+            try:
+                a = run(q["question"])
+                err = next((t["error"] for t in a.trace if t.get("step") == "error"), None)
+            except LLMError as e:
+                err = str(e)
+            if err:  # don't save a failed run as a wrong answer; stop so a rerun can resume here
+                print(f"\n[{name}] {q['id']}: LLM error, stopping. Fix it (or wait for the rate limit) and rerun.\n{err}")
+                raise SystemExit(1)
+            if unanswerable:
+                label, reason = score_unanswerable(a.abstained())
+            else:
+                label, reason = judge_answer(judge, q["question"], q["answer"], a.text)
+            seen = list({(e.paper_id, e.page) for e in a.evidence})
+            cs = citation_scores(a.cited_pages(), gold, seen) if not unanswerable else {}
+            row = {
+                "system": name,
+                "qid": q["id"],
+                "qtype": q.get("type", ""),
+                "question": q["question"],
+                "gold_answer": q["answer"],
+                "answer": a.text,
+                "judge_label": label,
+                "judge_reason": reason,
+                "accuracy": LABEL_SCORE[label],
+                "token_f1": token_f1(a.text, q["answer"]) if not unanswerable else None,
+                "abstained": a.abstained(),
+                "gold_pages": ";".join(f"{p}:{n}" for p, n in gold),
+                "cited_pages": ";".join(f"{p}:{n}" for p, n in a.cited_pages()),
+                **cs,
+                "llm_calls": a.usage.calls,
+                "prompt_tokens": a.usage.prompt_tokens,
+                "completion_tokens": a.usage.completion_tokens,
+                "steps": len(a.trace),
+                # LLM time for this answer, excluding rate-limit waits (counted the same for cached calls)
+                "latency_s": round(a.usage.seconds, 2),
+                "wall_s": round(a.latency_s, 2),
+                "cached": a.usage.cached_calls == a.usage.calls,
+            }
+            rows.append(row)
+            pd.DataFrame(rows).to_csv(pq_path, index=False)  # save after every answer
+            with open(trace_path, "a", encoding="utf-8") as f:
+                f.write(json.dumps({"system": name, "qid": q["id"], "answer": a.text, "trace": a.trace}) + "\n")
+            print(f"[{name:15s}] {q['id']}: {label:9s} cites={row['cited_pages'] or '-'}")
 
 # ---- summary ---------------------------------------------------------------
 df = pd.DataFrame(rows)
