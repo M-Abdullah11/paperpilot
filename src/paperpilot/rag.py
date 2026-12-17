@@ -15,7 +15,8 @@ from .llm import LLM, Usage
 
 NOT_FOUND = "I could not find this in the indexed papers."
 
-_CITE = re.compile(r"\[(\d+(?:\s*,\s*\d+)*)\]")
+# Accepts [2], [1, 4], [1-3], [1][2] and full-width 【2】 (some open models use these).
+_CITE = re.compile(r"[\[【]\s*(\d+(?:\s*[,;–-]\s*\d+)*)\s*[\]】]")
 
 
 @dataclass
@@ -66,10 +67,12 @@ def parse_citations(text: str) -> list[int]:
     """'... as shown [2], and [3, 5].' -> [2, 3, 5] (order kept, duplicates removed)."""
     out: list[int] = []
     for group in _CITE.findall(text):
-        for n in group.split(","):
-            n = int(n.strip())
-            if n not in out:
-                out.append(n)
+        for part in re.split(r"\s*[,;]\s*", group.strip()):
+            m = re.fullmatch(r"(\d+)\s*[–-]\s*(\d+)", part)
+            nums = range(int(m.group(1)), int(m.group(2)) + 1) if m and int(m.group(2)) - int(m.group(1)) < 20 else [int(re.match(r"\d+", part).group())]
+            for n in nums:
+                if n not in out:
+                    out.append(n)
     return out
 
 

@@ -111,7 +111,9 @@ class LLM:
             except Exception as e:
                 status = getattr(e, "status_code", None)
                 msg = str(e)
-                json_rejected = "json_validate_failed" in msg or "validate json" in msg.lower()
+                # Groq words this several ways ("Failed to validate JSON", "Failed to generate JSON",
+                # json_validate_failed): any 400 about JSON while in JSON mode gets one plain retry.
+                json_rejected = "json" in msg.lower()
                 if status == 400 and json_rejected and "response_format" in kwargs:
                     # The provider rejected the model's JSON. Retry once without JSON mode;
                     # parse_json_loose can still dig a JSON object out of plain text.

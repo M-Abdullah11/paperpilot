@@ -7,6 +7,8 @@ from paperpilot.rag import NOT_FOUND, baseline_answer, parse_citations, split_se
 def test_parse_citations():
     assert parse_citations("A [2]. B [3, 5] and again [2].") == [2, 3, 5]
     assert parse_citations("no cites") == []
+    assert parse_citations("x 【2】 y [1–3] z [4][5] w [6,\u202f7]") == [2, 1, 3, 4, 5, 6, 7]
+    assert parse_citations("in 2023 [2023]") == [2023]  # harmless: no such evidence number
 
 
 def test_split_sentences():
